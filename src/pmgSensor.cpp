@@ -1,6 +1,5 @@
 #include <pmgSensor.hpp>
 #include <pmgUnits.hpp>
-// #include <Arduino.h>
 
 using namespace pmg::core;
 
