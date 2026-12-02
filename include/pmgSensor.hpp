@@ -92,7 +92,7 @@ namespace pmg::core {
 
             sensorData getSensorData() const;
             sensorData getSensorData(const units& uref, const std::vector<unitId>& convert) const;
-      
+
     };
 
 }

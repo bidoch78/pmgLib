@@ -117,6 +117,8 @@ namespace pmg::core {
             }
 
             static std::string toString(const unitValue& value);
+            static unitValue convertFloatToUnitValue(float value, const unitData& unit);
+            static float roundValue(float value, uint32_t decimals);
 
     };
 

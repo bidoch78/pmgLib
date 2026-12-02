@@ -2,6 +2,7 @@
 #include <vector>
 #include <map>
 #include <variant>
+#include <cmath>
 
 using namespace pmg::core;
 
@@ -171,3 +172,19 @@ std::string units::toString(const unitValue& value) {
     }, value);
 
 }
+
+unitValue units::convertFloatToUnitValue(float value, const units::unitData& unit) {
+
+    if (std::isnan(value)) return std::monostate{};
+
+    if (unit.type ==toTypeId(unitTYPE::BOOL)) return value ? true : false;
+    if (unit.decimals == 0) return static_cast<int32_t>(std::round(value));
+
+    return roundValue(value, unit.decimals);
+
+}
+
+float units::roundValue(float value, uint32_t decimals) {
+    float factor = std::pow(10.0f, decimals);
+    return std::round(value * factor) / factor;
+};
