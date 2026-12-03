@@ -1,10 +1,10 @@
 #include "pmgLog.hpp"
 
-#include "esp_log.h"
 #include <cstdarg>
 #include <cstring>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 
 namespace pmg::core {
 
@@ -83,33 +83,27 @@ namespace pmg::core {
 
         if (!isRuntimeEnabled(category, subCategory)) return;
 
-        const char* categoryName = nullptr;
-
         switch (category) {
             case log_category::System:
-                categoryName = "SYSTEM";
+                std::printf("[SYSTEM");
                 break;
 
             case log_category::Network:
-                categoryName = "NETWORK";
+                std::printf("[NETWORK");
                 break;
 
             case log_category::Application:
-                categoryName = "APPLICATION";
+                std::printf("[APPLICATION");
                 break;
         }
+
+        std::printf(":%s] ", subCategory);
 
         va_list args;
         va_start(args, format);
 
-        esp_log_writev(
-            ESP_LOG_INFO,
-            subCategory,
-            format,
-            args
-        );
-
-        va_end(args);
+        std::vprintf(format, args);
+        std::printf("\n");
 
     }
 
