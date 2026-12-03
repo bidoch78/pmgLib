@@ -15,7 +15,7 @@ namespace pmg::core {
 
     void Log::begin() { _subCategoryCount = 0; }
 
-    bool Log::enableSubCategory(Log::log_category category, const char* subCategory) {
+    bool Log::enableSubCategory(Log::category category, const char* subCategory) {
 
         if (subCategory == nullptr || subCategory[0] == '\0') return false;
 
@@ -32,7 +32,7 @@ namespace pmg::core {
         if (std::strlen(subCategory) >= MAX_SUB_CATEGORY_LENGTH) return false;
 
         auto& entry = subCategories[_subCategoryCount];
-        entry.category = category;
+        entry.logCategory = category;
 
         std::strncpy(entry.name, subCategory, MAX_SUB_CATEGORY_LENGTH - 1);
 
@@ -46,7 +46,7 @@ namespace pmg::core {
         
     }
 
-    void Log::disableSubCategory(Log::log_category category, const char* subCategory) {
+    void Log::disableSubCategory(Log::category category, const char* subCategory) {
 
         if (auto* entry = findSubCategory(category, subCategory)) {
             entry->enabled = false;
@@ -54,45 +54,45 @@ namespace pmg::core {
 
     }
 
-    bool Log::isSubCategoryEnabled(Log::log_category category, const char* subCategory) {
+    bool Log::isSubCategoryEnabled(Log::category category, const char* subCategory) {
         return isRuntimeEnabled(category, subCategory);
     }
    
-    bool Log::isRuntimeEnabled(Log::log_category category, const char* subCategory) {
+    bool Log::isRuntimeEnabled(Log::category category, const char* subCategory) {
 
         const auto* entry = findSubCategory(category, subCategory);
         return entry != nullptr && entry->enabled;
 
     }
 
-    Log::log_subcategory* Log::findSubCategory(log_category category, const char* name) {
+    Log::subCategory* Log::findSubCategory(category category, const char* name) {
 
         if (name == nullptr) return nullptr;
 
         for (std::size_t i = 0; i < _subCategoryCount; ++i) {
-            if (subCategories[i].category == category && std::strcmp(subCategories[i].name, name) == 0) return &subCategories[i];
+            if (subCategories[i].logCategory == category && std::strcmp(subCategories[i].name, name) == 0) return &subCategories[i];
         }
 
         return nullptr;
 
     }
 
-    void Log::write(Log::log_category category, const char* subCategory, const char* format, ...) {
+    void Log::write(Log::category category, const char* subCategory, const char* format, ...) {
 
         if (format == nullptr) return;
 
         if (!isRuntimeEnabled(category, subCategory)) return;
 
         switch (category) {
-            case log_category::System:
+            case category::System:
                 std::printf("[SYSTEM");
                 break;
 
-            case log_category::Network:
+            case category::Network:
                 std::printf("[NETWORK");
                 break;
 
-            case log_category::Application:
+            case category::Application:
                 std::printf("[APPLICATION");
                 break;
         }
