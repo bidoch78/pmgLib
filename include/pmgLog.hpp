@@ -3,6 +3,7 @@
 #include <cstdarg>
 #include <cstddef>
 #include <cstdint>
+#include "esp_log.h"
 
 #ifndef LOG_SYSTEM_ENABLED
     #define LOG_SYSTEM_ENABLED 1
@@ -61,7 +62,7 @@ namespace pmg::core {
 #if LOG_SYSTEM_ENABLED
 
     #define LOG_SYSTEM(subCategory, format, ...) \
-        pmg::core::Log::write( \
+        pmg::core::Log::get()->write( \
             pmg::core::Log::log_category::System, \
             subCategory, \
             format, \
@@ -81,7 +82,7 @@ namespace pmg::core {
 #if LOG_NETWORK_ENABLED
 
 #define LOG_NETWORK(subCategory, format, ...) \
-    pmg::core::Log::write( \
+    pmg::core::Log::get()->write( \
         pmg::core::Log::log_category::Network, \
         subCategory, \
         format, \
@@ -101,7 +102,7 @@ namespace pmg::core {
 #if LOG_APPLICATION_ENABLED
 
 #define LOG_APPLICATION(subCategory, format, ...) \
-    pmg::core::Log::write( \
+    pmg::core::Log::get()->write( \
         pmg::core::Log::log_category::Application, \
         subCategory, \
         format, \

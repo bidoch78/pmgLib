@@ -1,6 +1,6 @@
 #include "pmgLog.hpp"
 
-#include <Arduino.h>
+#include "esp_log.h"
 #include <cstdarg>
 #include <cstring>
 #include <cstddef>
@@ -83,32 +83,33 @@ namespace pmg::core {
 
         if (!isRuntimeEnabled(category, subCategory)) return;
 
+        const char* categoryName = nullptr;
+
         switch (category) {
             case log_category::System:
-                Serial.print("[SYSTEM]");
+                categoryName = "SYSTEM";
                 break;
 
             case log_category::Network:
-                Serial.print("[NETWORK]");
+                categoryName = "NETWORK";
                 break;
 
             case log_category::Application:
-                Serial.print("[APPLICATION]");
+                categoryName = "APPLICATION";
                 break;
         }
-
-        Serial.print("[");
-        Serial.print(subCategory);
-        Serial.print("] ");
 
         va_list args;
         va_start(args, format);
 
-        Serial.vprintf(format, args);
+        esp_log_writev(
+            ESP_LOG_INFO,
+            subCategory,
+            format,
+            args
+        );
 
         va_end(args);
-
-        Serial.println();
 
     }
 
