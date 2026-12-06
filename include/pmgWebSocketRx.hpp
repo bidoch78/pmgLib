@@ -10,6 +10,11 @@
 
 namespace pmg::core {
 
+    /***
+     * 
+     * IMPLEMENT MAX PAYLOAD SIZE
+     */
+
     class webSocketRx {
 
         public: 
