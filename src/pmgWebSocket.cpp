@@ -16,6 +16,16 @@ namespace pmg::core {
 
     webSocketState webSocket::getReadyState() const { return _state; }
 
+    webSocketRx& webSocket::rx() { return _rx; }
+
+    esp_err_t webSocket::read(httpd_req_t *req, bool dispatch) {
+
+        esp_err_t err = _rx.readData(req);
+        if (dispatch) dispatchMessage();
+        return err;
+
+    }
+
     /*** 
      * WORKS ONLY IF SERVER & WEBSOCKET ARE IN THE SAME THREAD OTHERWISE NEED TO IMPLEMENT CALLBACK
      * WITH payload destruction
@@ -253,11 +263,11 @@ namespace pmg::core {
 
     // /* what happen when a delete is called during dispatch??? */
 
-    void webSocket::dispatchMessage(const std::string& message) {
+    void webSocket::dispatchMessage() {
         auto it = _messageCallbacks.begin();
         while (it != _messageCallbacks.end()) {
             auto current = it++;
-            current->second(_socketfd, message);
+            current->second(_socketfd);
         }
     }
 

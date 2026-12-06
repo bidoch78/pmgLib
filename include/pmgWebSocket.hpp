@@ -27,7 +27,7 @@ class webSocket {
 
     public:
 
-        using MessageCallback   = std::function<void(int, const std::string&)>;
+        using MessageCallback   = std::function<void(int)>;
         using CloseCallback     = std::function<void(int, int32_t, const std::string&)>;
         using PongCallBack      = std::function<void(int)>;
 
@@ -54,6 +54,9 @@ class webSocket {
             bool isConnected() const;
             webSocketState getReadyState() const;
 
+            webSocketRx& rx();
+
+            esp_err_t read(httpd_req_t *req, bool dispatch = true);
             esp_err_t send(const uint8_t* data, size_t length);
             esp_err_t send(const webSocketMessageStringType msgType, const std::string& message);
             esp_err_t ping();
@@ -68,7 +71,7 @@ class webSocket {
             void removeCloseListener(uint32_t id);
             void removePongListener(uint32_t id);
 
-            void dispatchMessage(const std::string& message);
+            void dispatchMessage();
             void dispatchClose(int32_t code, const std::string& reason);
             void dispatchPong();
 

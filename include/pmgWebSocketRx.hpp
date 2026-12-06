@@ -26,6 +26,8 @@ namespace pmg::core {
                 Binary
             };
 
+            inline static std::size_t maxPayloadSize = 1024;
+
         private:
 
             using RxData = std::variant<std::monostate, JsonDocument, std::string, std::vector<uint8_t>>;
@@ -39,7 +41,7 @@ namespace pmg::core {
 
             dType getType() const;
 
-            bool readData(httpd_req_t* req);
+            esp_err_t readData(httpd_req_t* req);
 
             const JsonDocument& getJson() const;            
             const std::vector<uint8_t>& getBinary() const;

@@ -1,7 +1,7 @@
 #include "pmgWebSocketRx.hpp"
 
 namespace pmg::core {
-    
+   
     webSocketRx::dType webSocketRx::getType() const {
 
         if (std::holds_alternative<JsonDocument>(_data))
@@ -16,23 +16,21 @@ namespace pmg::core {
         return dType::Undefined;
     }
 
-    bool webSocketRx::readData(httpd_req_t* req) {
+    esp_err_t webSocketRx::readData(httpd_req_t* req) {
 
         //Remove previous data
         _data = std::monostate{};
         
-        if (req == nullptr) return false;
+        if (req == nullptr) return ESP_FAIL;
         
         httpd_ws_frame_t frame = {};
 
         //get the size of the fram
         esp_err_t err = httpd_ws_recv_frame(req, &frame, 0);
 
-        if (err != ESP_OK || frame.len == 0) return false;
-        
-        // For now, just read json
-        if (frame.type != HTTPD_WS_TYPE_TEXT) return false;
-        
+        if (err != ESP_OK) return err;
+        if (frame.len > maxPayloadSize) return ESP_OK;
+
         // allocate buffer for payload
         std::vector<uint8_t> buffer(frame.len);
 
@@ -41,8 +39,12 @@ namespace pmg::core {
         // get Payload
         err = httpd_ws_recv_frame(req, &frame, frame.len);
 
-        if (err != ESP_OK) return false;
+        if (err != ESP_OK) return err;
         
+        // For now, just read json
+        if (frame.type != HTTPD_WS_TYPE_TEXT) return ESP_OK;
+        if (frame.len == 0) return ESP_OK;
+
         // Build jsonDoc
         auto& json = _data.emplace<JsonDocument>();
 
@@ -50,10 +52,9 @@ namespace pmg::core {
         if (jsonError) {
             //json error
             _data = std::monostate{};
-            return false;
         }
 
-        return true;
+        return ESP_OK;
 
     }
 
