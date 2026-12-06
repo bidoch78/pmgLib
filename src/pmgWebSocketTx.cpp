@@ -1,16 +1,12 @@
+#include <ArduinoJson.h>
+
 #include "pmgWebSocketTx.hpp"
+#include "pmgUtils.hpp"
+#include <new>
 
 namespace pmg::core {
 
-    webSocketTx::webSocketTx (httpd_handle_t server, uint32_t bufferSize, uint32_t maxBuffers) : _server(server), _bufferSize(bufferSize) {
-
-        if (_server == nullptr) {
-//         ESP_LOGE(
-//             TAG,
-//             "Invalid HTTP server handle"
-//         );
-            return;
-        }
+    webSocketTx::webSocketTx() {
 
         _mutex = xSemaphoreCreateMutex();
 
@@ -21,12 +17,9 @@ namespace pmg::core {
 //         );
             return;
         }
-
-        _buffers.reserve(maxBuffers);
-        _queue.resize(maxBuffers, nullptr);
-        
+   
         //Create a scope for the LockGuard
-        //Never this that before ;-)
+        //Never see this syntax before ;-)
         {
 
             const LockGuard lock(_mutex);
@@ -40,11 +33,7 @@ namespace pmg::core {
             }
 
             //Initialize the first buffer
-
-//             if (
-//                 createBufferLocked(false) ==
-//                 nullptr
-//             ) {
+            if (createBufferLocked(false) == nullptr) {
 //                 ESP_LOGE(
 //                     TAG,
 //                     "Unable to create initial "
@@ -52,9 +41,8 @@ namespace pmg::core {
 //                     i + 1,
 //                     minBuffers
 //                 );
-
-//                 return;
-//             }
+                return;
+            }
 
             _initialized = true;
 
@@ -73,9 +61,7 @@ namespace pmg::core {
 
     webSocketTx::~webSocketTx() {
 
-//     if (_mutex == nullptr) {
-//         return;
-//     }
+        if (_mutex == nullptr) { return; }
 
 //     {
 //         const LockGuard lock(_mutex);
@@ -128,9 +114,60 @@ namespace pmg::core {
 
     }
 
-// // -----------------------------------------------------------------------------
-// // État du manager
-// // -----------------------------------------------------------------------------
+    void webSocketTx::initialize(uint32_t bufferSize, uint32_t maxBuffers) {
+
+        _buffers.reserve(maxBuffers);
+        _queue.resize(maxBuffers, nullptr);
+
+        //Create a scope for the LockGuard
+        //Never see that before ;-)
+        {
+
+            const LockGuard lock(_mutex);
+
+            if (!lock.locked()) {
+//             ESP_LOGE(
+//                 TAG,
+//                 "Unable to lock TX manager"
+//             );
+                return;
+            }
+
+            //Initialize the first buffer
+
+//             if (
+//                 createBufferLocked(false) ==
+//                 nullptr
+//             ) {
+//                 ESP_LOGE(
+//                     TAG,
+//                     "Unable to create initial "
+//                     "buffer %zu/%zu",
+//                     i + 1,
+//                     minBuffers
+//                 );
+
+//                 return;
+//             }
+
+            _initialized = true;
+
+        }
+
+    }
+
+    void webSocketTx::attach(httpd_handle_t server) {
+
+        if (server == nullptr) {
+//         ESP_LOGE(
+//             TAG,
+//             "Invalid HTTP server handle"
+//         );
+            return;
+        }
+
+        _server = server;
+    }
 
     bool webSocketTx::isInitialized() const {
         
@@ -406,25 +443,20 @@ namespace pmg::core {
 //     return createBufferLocked(true);
 // }
 
-// // -----------------------------------------------------------------------------
-// // Création dynamique d'un buffer
-// // -----------------------------------------------------------------------------
+// -----------------------------------------------------------------------------
+// Create buffer
+// -----------------------------------------------------------------------------
+webSocketTx::buffer* webSocketTx::createBufferLocked(bool acquired) {
 
-// WebSocketTxManager::Buffer*
-// WebSocketTxManager::createBufferLocked(
-//     bool acquired
-// )
-// {
-//     if (_buffers.size() >= maxBuffers) {
-//         return nullptr;
-//     }
+    if (_buffers.size() >= _buffers.size()) return nullptr;
 
-//     std::unique_ptr<Buffer> buffer{
-//         new (std::nothrow) Buffer()
-//     };
+   // std::unique_ptr<buffer> buf new (std::nothrow) {buffer(_bufferSize)};
 
-//     if (!buffer) {
-//         ++_droppedFrames;
+    std::unique_ptr<buffer> buf = nullptr;
+
+    if (!buf) {
+        
+        ++_droppedFrames;
 
 //         ESP_LOGE(
 //             TAG,
@@ -434,22 +466,18 @@ namespace pmg::core {
 //         );
 
 //         return nullptr;
-//     }
 
-//     buffer->id = _nextBufferId++;
+    }
 
-//     buffer->state = acquired
-//         ? BufferState::Acquired
-//         : BufferState::Available;
+    buf->id = _nextBufferId++;
 
-//     buffer->stateChangedAtUs =
-//         nowUs();
+    buf->state = acquired ? bufferState::Acquired : bufferState::Available;
 
-//     Buffer* result = buffer.get();
+    buf->stateChangedAt = pmg::util::time::millis();
 
-//     _buffers.push_back(
-//         std::move(buffer)
-//     );
+    buffer* result = buf.get();
+
+    _buffers.push_back(std::move(buf));
 
 //     ESP_LOGI(
 //         TAG,
@@ -459,8 +487,9 @@ namespace pmg::core {
 //         maxBuffers
 //     );
 
-//     return result;
-// }
+    return result;
+
+}
 
 // // -----------------------------------------------------------------------------
 // // Libération d'un buffer

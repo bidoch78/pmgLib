@@ -28,7 +28,7 @@ namespace pmg::core {
                 int fd = -1;
                 httpd_ws_type_t frameType = HTTPD_WS_TYPE_TEXT;
                 bufferState state = bufferState::Available;
-                uint32_t stateChangedAtUs = 0;
+                uint32_t stateChangedAt = 0;
                 uint32_t id = 0;
                 buffer(const size_t bufferSize) : data(bufferSize) {  }
             };
@@ -48,13 +48,8 @@ namespace pmg::core {
     //         Buffer* buffer
     //     );
 
-    //     /*
-    //      * Ces méthodes nécessitent que _mutex soit déjà verrouillé.
-    //      */
-    //     [[nodiscard]]
-    //     Buffer* createBufferLocked(
-    //         bool acquired
-    //     );
+            [[nodiscard]]
+            buffer* createBufferLocked(bool acquired);
 
     //     void releaseBufferLocked(
     //         Buffer* buffer
@@ -144,9 +139,12 @@ namespace pmg::core {
     //         std::uint64_t failedFrames = 0;
     //     };
 
-            explicit webSocketTx(httpd_handle_t server, uint32_t bufferSize = 4096, uint32_t maxBuffers = 10);
+            webSocketTx();
             ~webSocketTx();
             
+            void initialize(uint32_t bufferSize = 4096, uint32_t maxBuffers = 10);
+            void attach(httpd_handle_t server);
+
             //Remove assignment operator & copy constructor
             webSocketTx(const webSocketTx&) = delete;
             webSocketTx& operator=(const webSocketTx&) = delete;

@@ -16,12 +16,6 @@ namespace pmg::core {
 
     webSocketState webSocket::getReadyState() const { return _state; }
 
-    void webSocket::attach(httpd_handle_t server, int socketfd) {
-        _server = server;
-        _socketfd = socketfd;
-        _state = webSocketState::OPEN;
-    }
-
     /*** 
      * WORKS ONLY IF SERVER & WEBSOCKET ARE IN THE SAME THREAD OTHERWISE NEED TO IMPLEMENT CALLBACK
      * WITH payload destruction
@@ -225,7 +219,7 @@ namespace pmg::core {
 
         return ESP_OK;
 
-    };
+    }
 
     uint32_t webSocket::onMessage(MessageCallback callback) {
         uint32_t id = _listenerId++;

@@ -1,9 +1,11 @@
 #pragma once
 
+#include <pmgWebSocketRx.hpp>
+// #include <pmgWebSocketTx.hpp>
+
 #include <functional>
 #include <string>
 #include <cstdint>
-#include <esp_http_server.h>
 #include <map>
 
 namespace pmg::core {
@@ -32,6 +34,9 @@ class webSocket {
         private:
 
             httpd_handle_t _server = nullptr;
+            webSocketRx _rx;
+            // webSocketTx _tx;
+
             int _socketfd = -1;
             webSocketState _state = webSocketState::CLOSED;
 
@@ -43,14 +48,11 @@ class webSocket {
             
         public:
 
-            webSocket() = default;
             webSocket(httpd_handle_t server, int socketfd);
             
             int32_t getSocketFd() const;
             bool isConnected() const;
             webSocketState getReadyState() const;
-
-            void attach(httpd_handle_t server, int socketfd);
 
             esp_err_t send(const uint8_t* data, size_t length);
             esp_err_t send(const webSocketMessageStringType msgType, const std::string& message);
