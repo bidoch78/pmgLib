@@ -101,8 +101,9 @@ namespace pmg::core {
 
         va_list args;
         va_start(args, format);
-
         std::vprintf(format, args);
+        va_end(args);
+
         std::printf("\n");
 
     }
