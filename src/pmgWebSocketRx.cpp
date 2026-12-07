@@ -41,19 +41,38 @@ namespace pmg::core {
 
         if (err != ESP_OK) return err;
         
-        // For now, just read json
-        if (frame.type != HTTPD_WS_TYPE_TEXT) return ESP_OK;
-        if (frame.len == 0) return ESP_OK;
+        // Binary data
+        if (frame.type == HTTPD_WS_TYPE_BINARY) {
 
-        // Build jsonDoc
-        auto& json = _data.emplace<JsonDocument>();
-
-        DeserializationError jsonError = deserializeJson(json, buffer.data(), frame.len);
-        if (jsonError) {
-            //json error
-            _data = std::monostate{};
+            _data.emplace<std::vector<uint8_t>>(buffer.begin(), buffer.end());
+            return ESP_OK;
+            
         }
 
+        if (frame.type != HTTPD_WS_TYPE_TEXT) return ESP_OK;
+        
+        // Is it JSON
+        if (frame.len >= 2 && buffer[0] == 'J' && buffer[1] == ':') {
+
+            // Build jsonDoc
+            auto& json = _data.emplace<JsonDocument>();
+
+            DeserializationError jsonError = deserializeJson(json, buffer.data(), frame.len);
+            //json error
+            if (jsonError) _data = std::monostate{};
+            return ESP_OK;
+
+        }
+
+        if (frame.len >= 2 && buffer[0] == 'S' && buffer[1] == ':') {
+
+            _data.emplace<std::string>(reinterpret_cast<const char*>(buffer.data() + 2), frame.len - 2);
+            return ESP_OK;
+
+        }        
+
+        //Finally it's text
+        _data.emplace<std::string>(reinterpret_cast<const char*>(buffer.data()), frame.len);
         return ESP_OK;
 
     }
