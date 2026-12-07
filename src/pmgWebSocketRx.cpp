@@ -46,7 +46,7 @@ namespace pmg::core {
 
             _data.emplace<std::vector<uint8_t>>(buffer.begin(), buffer.end());
             return ESP_OK;
-            
+
         }
 
         if (frame.type != HTTPD_WS_TYPE_TEXT) return ESP_OK;
@@ -57,7 +57,7 @@ namespace pmg::core {
             // Build jsonDoc
             auto& json = _data.emplace<JsonDocument>();
 
-            DeserializationError jsonError = deserializeJson(json, buffer.data(), frame.len);
+            DeserializationError jsonError = deserializeJson(json, buffer.data() + 2, frame.len);
             //json error
             if (jsonError) _data = std::monostate{};
             return ESP_OK;
