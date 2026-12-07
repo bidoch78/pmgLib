@@ -23,6 +23,25 @@ namespace pmg::core {
 
         public:
 
+            #if LOG_APPLICATION_ENABLED
+                static inline constexpr const char* STDOUTPUT      = "STDOUT";
+                static inline constexpr const char* CONSTRnDESTR   = "CONSTRNDESTR";
+                static inline constexpr const char* SENSORVALUES          = "SENSORVALUES";
+            #endif
+
+            #if LOG_SYSTEM_ENABLED
+                static inline constexpr const char* STARTUP   = "startup";
+                static inline constexpr const char* MEMORY    = "memory";
+                static inline constexpr const char* STORAGE   = "storage";
+                static inline constexpr const char* CONFIG    = "config";
+            #endif
+
+            #if LOG_NETWORK_ENABLED
+                static inline constexpr const char* WIFI         = "wifi";
+                static inline constexpr const char* HTTP         = "http";
+                static inline constexpr const char* WEBSOCKET    = "websocket";
+            #endif
+
             enum class category: uint8_t {
                 System,
                 Network,

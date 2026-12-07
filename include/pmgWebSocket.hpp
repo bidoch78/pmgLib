@@ -1,5 +1,6 @@
 #pragma once
 
+#include <pmgLog.hpp>
 #include <pmgWebSocketRx.hpp>
 // #include <pmgWebSocketTx.hpp>
 
