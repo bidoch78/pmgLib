@@ -2,1090 +2,641 @@
 
 #include "pmgWebSocketTx.hpp"
 #include "pmgUtils.hpp"
+#include "pmgLog.hpp"
 #include <new>
+#include <cstring>
+#include <algorithm>
+#include <freertos/task.h>
 
 namespace pmg::core {
 
-    webSocketTx::webSocketTx() {
+webSocketTx::webSocketTx() {
 
-        _mutex = xSemaphoreCreateMutex();
+    _ctl.reset(new (std::nothrow) control);
 
-        if (_mutex == nullptr) {
-//         ESP_LOGE(
-//             TAG,
-//             "Unable to create TX manager mutex"
-//         );
-            return;
+    if (!_ctl) {
+        LOG_SYSTEM(Log::MEMORY, "Unable to allocate TX control block");
+        return;
+    }
+
+    _ctl->mutex = xSemaphoreCreateMutex();
+
+    if (_ctl->mutex == nullptr) {
+        LOG_SYSTEM(Log::MEMORY, "Unable to create TX manager mutex");
+        _ctl.reset();
+        return;
+    }
+
+    _ctl->owner = this;
+    _mutex = _ctl->mutex;
+
+}
+
+webSocketTx::~webSocketTx() {
+
+    if (!_ctl) { return; }
+
+    // 1) Forbid new work and detach from workers that are queued but not started yet.
+    //    They will see owner == nullptr and leave without touching this object.
+    {
+        const LockGuard lock(_mutex);
+
+        if (lock.locked()) {
+
+            _shuttingDown = true;
+            _initialized = false;
+            _ctl->owner = nullptr;
+
+            if (_workerScheduled || _queueSize != 0) {
+                LOG_SYSTEM(Log::MEMORY, "Destroying TX manager while worker is active: worker=%d, queued=%zu", _workerScheduled, _queueSize);
+            }
+
+            const std::size_t busy = static_cast<std::size_t>(
+                std::count_if(_buffers.begin(),_buffers.end(), [](const auto& buffer) { return buffer->state != bufferState::Available; })
+            );
+
+            if (busy != 0) {
+                LOG_SYSTEM(Log::MEMORY, "Destroying TX manager with %zu busy buffer(s)", busy);
+            }
+
         }
-   
-        //Create a scope for the LockGuard
-        //Never see this syntax before ;-)
+
+    }
+
+    // 2) Wait for a worker that is currently running (it may be inside httpd_ws_send_frame_async).
+    //    Freeing the members before it leaves would be a use-after-free, so we never give up.
+    //    Must NOT be called from the httpd task itself (it would wait for itself).
+    for (std::uint32_t waited = 0; ; ++waited) {
+
+        bool running = false;
+
         {
-
             const LockGuard lock(_mutex);
-
-            if (!lock.locked()) {
-//             ESP_LOGE(
-//                 TAG,
-//                 "Unable to lock TX manager"
-//             );
-                return;
-            }
-
-            //Initialize the first buffer
-            if (createBufferLocked(false) == nullptr) {
-//                 ESP_LOGE(
-//                     TAG,
-//                     "Unable to create initial "
-//                     "buffer %zu/%zu",
-//                     i + 1,
-//                     minBuffers
-//                 );
-                return;
-            }
-
-            _initialized = true;
-
+            running = lock.locked() && _ctl->running;
         }
 
-//     ESP_LOGI(
-//         TAG,
-//         "Initialized: buffers=%zu, "
-//         "bufferSize=%zu, maxBuffers=%zu",
-//         _buffers.size(),
-//         bufferSize,
-//         maxBuffers
-//     );
+        if (!running) break;
 
-    }
-
-    webSocketTx::~webSocketTx() {
-
-        if (_mutex == nullptr) { return; }
-
-//     {
-//         const LockGuard lock(_mutex);
-
-//         if (lock.locked()) {
-//             _shuttingDown = true;
-//             _initialized = false;
-
-//             if (
-//                 _workerScheduled ||
-//                 _queueSize != 0
-//             ) {
-//                 ESP_LOGE(
-//                     TAG,
-//                     "Destroying TX manager while "
-//                     "worker is active: "
-//                     "worker=%d, queued=%zu",
-//                     _workerScheduled,
-//                     _queueSize
-//                 );
-//             }
-
-//             const std::size_t busy =
-//                 static_cast<std::size_t>(
-//                     std::count_if(
-//                         _buffers.begin(),
-//                         _buffers.end(),
-//                         const auto& buffer {
-//                             return buffer->state !=
-//                                 BufferState::Available;
-//                         }
-//                     )
-//                 );
-
-//             if (busy != 0) {
-//                 ESP_LOGE(
-//                     TAG,
-//                     "Destroying TX manager with "
-//                     "%zu busy buffer(s)",
-//                     busy
-//                 );
-//             }
-
-//             _buffers.clear();
-//         }
-//     }
-
-//     vSemaphoreDelete(_mutex);
-//     _mutex = nullptr;
-
-    }
-
-    void webSocketTx::initialize(uint32_t bufferSize, uint32_t maxBuffers) {
-
-        _buffers.reserve(maxBuffers);
-        _queue.resize(maxBuffers, nullptr);
-
-        //Create a scope for the LockGuard
-        //Never see that before ;-)
-        {
-
-            const LockGuard lock(_mutex);
-
-            if (!lock.locked()) {
-//             ESP_LOGE(
-//                 TAG,
-//                 "Unable to lock TX manager"
-//             );
-                return;
-            }
-
-            //Initialize the first buffer
-
-//             if (
-//                 createBufferLocked(false) ==
-//                 nullptr
-//             ) {
-//                 ESP_LOGE(
-//                     TAG,
-//                     "Unable to create initial "
-//                     "buffer %zu/%zu",
-//                     i + 1,
-//                     minBuffers
-//                 );
-
-//                 return;
-//             }
-
-            _initialized = true;
-
+        if (waited != 0 && (waited % 100) == 0) {
+            LOG_SYSTEM(Log::MEMORY, "Destroying TX manager: still waiting for running worker");
         }
 
+        vTaskDelay(pdMS_TO_TICKS(10));
+
     }
 
-    void webSocketTx::attach(httpd_handle_t server) {
+    // 3) No worker can reach this object anymore: members are destroyed normally.
+    //    The mutex is released by the control block once the last pending callback is gone.
+    _mutex = nullptr;
 
-        if (server == nullptr) {
-//         ESP_LOGE(
-//             TAG,
-//             "Invalid HTTP server handle"
-//         );
-            return;
-        }
+}
 
-        _server = server;
-    }
+void webSocketTx::initialize(std::size_t bufferSize, std::size_t maxBuffers) {
 
-    bool webSocketTx::isInitialized() const {
-        
-        if (_mutex == nullptr) return false;
+    if (_initialized) return;
+    if (bufferSize == 0 || maxBuffers == 0) return;
+
+    _bufferSize = bufferSize;
+    _maxBuffers = maxBuffers;
+
+    _buffers.reserve(maxBuffers);
+    _queue.resize(maxBuffers, nullptr);
+
+    //Create a scope for the LockGuard
+    //Never see that before ;-)
+    {
 
         const LockGuard lock(_mutex);
 
-        if (!lock.locked()) return false;
+        if (!lock.locked()) {
+            LOG_SYSTEM(Log::MEMORY, "Unable to lock TX manage");
+            return;
+        }
 
-        return _initialized && !_shuttingDown;
+        //Initialize the first buffer
+        if (createBufferLocked(false) == nullptr) {
+            LOG_SYSTEM(Log::MEMORY, "Unable to create initial buffer %zu/%zu", std::size_t{1}, _maxBuffers);
+            return;
+        }
+
+        _initialized = true;
 
     }
 
-// void WebSocketTxManager::beginShutdown()
-// {
-//     if (_mutex == nullptr) {
-//         return;
-//     }
+}
 
-//     const LockGuard lock(_mutex);
+void webSocketTx::attach(httpd_handle_t server) {
 
-//     if (!lock.locked()) {
-//         return;
-//     }
+    if (server == nullptr) {
+        LOG_SYSTEM(Log::MEMORY, "Invalid HTTP server handle");
+        return;
+    }
 
-//     _shuttingDown = true;
-// }
+    _server = server;
 
-// // -----------------------------------------------------------------------------
-// // Envoi JSON
-// // -----------------------------------------------------------------------------
+}
 
-// esp_err_t WebSocketTxManager::sendJson(
-//     int fd,
-//     const JsonDocument& document
-// )
-// {
-//     if (fd < 0) {
-//         return ESP_ERR_INVALID_ARG;
-//     }
+bool webSocketTx::isInitialized() const {
+    
+    if (_mutex == nullptr) return false;
 
-//     const std::size_t requiredSize =
-//         measureJson(document);
+    const LockGuard lock(_mutex);
 
-//     if (requiredSize == 0) {
-//         return ESP_FAIL;
-//     }
+    if (!lock.locked()) return false;
 
-//     if (requiredSize > bufferSize) {
-//         ESP_LOGW(
-//             TAG,
-//             "JSON payload too large: "
-//             "%zu > %zu",
-//             requiredSize,
-//             bufferSize
-//         );
+    return _initialized && !_shuttingDown;
 
-//         return ESP_ERR_INVALID_SIZE;
-//     }
+}
 
-//     Buffer* buffer = acquireBuffer();
+void webSocketTx::beginShutdown() {
+    
+    if (_mutex == nullptr) return;
+    
+    const LockGuard lock(_mutex);
 
-//     if (buffer == nullptr) {
-//         return ESP_ERR_NO_MEM;
-//     }
+    if (!lock.locked()) return;
 
-//     buffer->fd = fd;
-//     buffer->frameType =
-//         HTTPD_WS_TYPE_TEXT;
+    _shuttingDown = true;
 
-//     const std::size_t written =
-//         serializeJson(
-//             document,
-//             reinterpret_cast<char*>(
-//                 buffer->data.data()
-//             ),
-//             buffer->data.size()
-//         );
-
-//     if (written != requiredSize) {
-//         ESP_LOGE(
-//             TAG,
-//             "JSON serialization mismatch: "
-//             "expected=%zu, written=%zu",
-//             requiredSize,
-//             written
-//         );
-
-//         releaseBuffer(buffer);
-
-//         return ESP_FAIL;
-//     }
-
-//     buffer->size = written;
-
-//     const esp_err_t result =
-//         enqueueBuffer(buffer);
-
-//     if (result != ESP_OK) {
-//         /*
-//          * enqueueBuffer() remet le buffer dans l'état Acquired
-//          * lorsqu'un rollback est nécessaire.
-//          */
-//         releaseBuffer(buffer);
-
-//         return result;
-//     }
-
-//     /*
-//      * La file TX possède maintenant le buffer.
-//      */
-//     return ESP_OK;
-// }
-
-// // -----------------------------------------------------------------------------
-// // Envoi texte
-// // -----------------------------------------------------------------------------
-
-// esp_err_t WebSocketTxManager::sendText(
-//     int fd,
-//     const char* data,
-//     std::size_t size
-// )
-// {
-//     return send(
-//         fd,
-//         HTTPD_WS_TYPE_TEXT,
-//         reinterpret_cast<
-//             const std::uint8_t*
-//         >(data),
-//         size
-//     );
-// }
-
-// // -----------------------------------------------------------------------------
-// // Envoi binaire
-// // -----------------------------------------------------------------------------
-
-// esp_err_t WebSocketTxManager::sendBinary(
-//     int fd,
-//     const std::uint8_t* data,
-//     std::size_t size
-// )
-// {
-//     return send(
-//         fd,
-//         HTTPD_WS_TYPE_BINARY,
-//         data,
-//         size
-//     );
-// }
-
-// // -----------------------------------------------------------------------------
-// // Envoi générique
-// // -----------------------------------------------------------------------------
-
-// esp_err_t WebSocketTxManager::send(
-//     int fd,
-//     httpd_ws_type_t frameType,
-//     const std::uint8_t* data,
-//     std::size_t size
-// )
-// {
-//     if (
-//         fd < 0 ||
-//         data == nullptr ||
-//         size == 0
-//     ) {
-//         return ESP_ERR_INVALID_ARG;
-//     }
-
-//     if (size > bufferSize) {
-//         ESP_LOGW(
-//             TAG,
-//             "WebSocket payload too large: "
-//             "%zu > %zu",
-//             size,
-//             bufferSize
-//         );
-
-//         return ESP_ERR_INVALID_SIZE;
-//     }
-
-//     Buffer* buffer = acquireBuffer();
-
-//     if (buffer == nullptr) {
-//         return ESP_ERR_NO_MEM;
-//     }
-
-//     std::memcpy(
-//         buffer->data.data(),
-//         data,
-//         size
-//     );
-
-//     buffer->fd = fd;
-//     buffer->frameType = frameType;
-//     buffer->size = size;
-
-//     const esp_err_t result =
-//         enqueueBuffer(buffer);
-
-//     if (result != ESP_OK) {
-//         releaseBuffer(buffer);
-//         return result;
-//     }
-
-//     return ESP_OK;
-// }
-
-// // -----------------------------------------------------------------------------
-// // Acquisition d'un buffer
-// // -----------------------------------------------------------------------------
-
-// WebSocketTxManager::Buffer*
-// WebSocketTxManager::acquireBuffer()
-// {
-//     if (_mutex == nullptr) {
-//         return nullptr;
-//     }
-
-//     const LockGuard lock(_mutex);
-
-//     if (
-//         !lock.locked() ||
-//         !_initialized ||
-//         _shuttingDown
-//     ) {
-//         return nullptr;
-//     }
-
-//     /*
-//      * Réutilisation prioritaire d'un buffer existant.
-//      */
-//     for (auto& buffer : _buffers) {
-//         if (
-//             buffer->state ==
-//             BufferState::Available
-//         ) {
-//             buffer->state =
-//                 BufferState::Acquired;
-
-//             buffer->stateChangedAtUs =
-//                 nowUs();
-
-//             buffer->size = 0;
-//             buffer->fd = -1;
-//             buffer->frameType =
-//                 HTTPD_WS_TYPE_TEXT;
-
-//             return buffer.get();
-//         }
-//     }
-
-//     /*
-//      * Aucun buffer disponible.
-//      * Le pool peut croître dynamiquement jusqu'à maxBuffers.
-//      */
-//     if (_buffers.size() >= maxBuffers) {
-//         ++_droppedFrames;
-
-//         ESP_LOGW(
-//             TAG,
-//             "TX pool exhausted: "
-//             "%zu/%zu buffers busy",
-//             _buffers.size(),
-//             maxBuffers
-//         );
-
-//         return nullptr;
-//     }
-
-//     return createBufferLocked(true);
-// }
+}
 
 // -----------------------------------------------------------------------------
-// Create buffer
+// acquire a buffer
+// -----------------------------------------------------------------------------
+webSocketTx::buffer* webSocketTx::acquireBuffer() {
+
+    if (_mutex == nullptr) return nullptr;
+
+    const LockGuard lock(_mutex);
+
+    if (!lock.locked() || !_initialized || _shuttingDown) return nullptr;
+
+    //Check if an existing buffer is usable before to create a new one
+    for (auto& buffer : _buffers) {
+
+        if (buffer->state == bufferState::Available) {
+            buffer->state = bufferState::Acquired;
+            buffer->stateChangedAtUs = util::time::micros();
+            buffer->size = 0;
+            buffer->fd = -1;
+            buffer->frameType = HTTPD_WS_TYPE_TEXT;
+            return buffer.get();
+        }
+
+    }
+
+    // No buffer available frame is dropped
+    if (_buffers.size() >= _maxBuffers) {
+        ++_droppedFrames;
+        LOG_SYSTEM(Log::MEMORY, "TX pool exhausted: %zu/%zu buffers busy", _buffers.size(), _maxBuffers);
+        return nullptr;
+    }
+
+    return createBufferLocked(true);
+
+}
+
+// -----------------------------------------------------------------------------
+// create a buffer must be used with LockGuard
 // -----------------------------------------------------------------------------
 webSocketTx::buffer* webSocketTx::createBufferLocked(bool acquired) {
 
-    if (_buffers.size() >= _buffers.size()) return nullptr;
+    if (_buffers.size() >= _maxBuffers) return nullptr;
 
-   // std::unique_ptr<buffer> buf new (std::nothrow) {buffer(_bufferSize)};
+    std::unique_ptr<buffer> nbuffer(new (std::nothrow) buffer(_bufferSize));
 
-    std::unique_ptr<buffer> buf = nullptr;
-
-    if (!buf) {
-        
+    if (!nbuffer) {
         ++_droppedFrames;
-
-//         ESP_LOGE(
-//             TAG,
-//             "Unable to allocate "
-//             "%zu-byte TX buffer",
-//             bufferSize
-//         );
-
-//         return nullptr;
-
+        LOG_SYSTEM(Log::MEMORY, "Unable to allocate %zu-byte TX buffer", _bufferSize);
+        return nullptr;
     }
 
-    buf->id = _nextBufferId++;
+    nbuffer->id = _nextBufferId++;
 
-    buf->state = acquired ? bufferState::Acquired : bufferState::Available;
+    nbuffer->state = acquired ? bufferState::Acquired : bufferState::Available;
 
-    buf->stateChangedAt = pmg::util::time::millis();
+    nbuffer->stateChangedAtUs = pmg::util::time::micros();
 
-    buffer* result = buf.get();
+    buffer* result = nbuffer.get();
 
-    _buffers.push_back(std::move(buf));
-
-//     ESP_LOGI(
-//         TAG,
-//         "TX pool grown to "
-//         "%zu/%zu buffers",
-//         _buffers.size(),
-//         maxBuffers
-//     );
+    _buffers.push_back(std::move(nbuffer));
+    LOG_SYSTEM(Log::MEMORY, "TX pool grown to %zu/%zu buffers", _buffers.size(), _maxBuffers);
 
     return result;
 
 }
 
-// // -----------------------------------------------------------------------------
-// // Libération d'un buffer
-// // -----------------------------------------------------------------------------
-
-// void WebSocketTxManager::releaseBuffer(
-//     Buffer* buffer
-// )
-// {
-//     if (
-//         buffer == nullptr ||
-//         _mutex == nullptr
-//     ) {
-//         return;
-//     }
-
-//     const LockGuard lock(_mutex);
-
-//     if (!lock.locked()) {
-//         return;
-//     }
-
-//     releaseBufferLocked(buffer);
-// }
-
-// void WebSocketTxManager::releaseBufferLocked(
-//     Buffer* buffer
-// )
-// {
-//     if (buffer == nullptr) {
-//         return;
-//     }
-
-//     if (!ownsBufferLocked(buffer)) {
-//         ESP_LOGE(
-//             TAG,
-//             "Attempt to release an "
-//             "unknown buffer"
-//         );
-
-//         return;
-//     }
-
-//     if (
-//         buffer->state ==
-//         BufferState::Available
-//     ) {
-//         ESP_LOGE(
-//             TAG,
-//             "Double release detected "
-//             "for buffer %u",
-//             buffer->id
-//         );
-
-//         return;
-//     }
-
-//     buffer->size = 0;
-//     buffer->fd = -1;
-//     buffer->frameType =
-//         HTTPD_WS_TYPE_TEXT;
-
-//     buffer->state =
-//         BufferState::Available;
-
-//     buffer->stateChangedAtUs =
-//         nowUs();
-// }
-
-// bool WebSocketTxManager::ownsBufferLocked(
-//     const Buffer* buffer
-// ) const
-// {
-//     return std::any_of(
-//         _buffers.begin(),
-//         _buffers.end(),
-//         const auto& candidate {
-//             return candidate.get() == buffer;
-//         }
-//     );
-// }
-
-// // -----------------------------------------------------------------------------
-// // File circulaire
-// // -----------------------------------------------------------------------------
-
-// bool WebSocketTxManager::pushQueueLocked(
-//     Buffer* buffer
-// )
-// {
-//     if (
-//         buffer == nullptr ||
-//         _queueSize >= queueCapacity
-//     ) {
-//         return false;
-//     }
-
-//     _queue[_queueTail] = buffer;
-
-//     _queueTail =
-//         (_queueTail + 1) %
-//         queueCapacity;
-
-//     ++_queueSize;
-
-//     if (_queueSize > _maxQueueDepth) {
-//         _maxQueueDepth = _queueSize;
-//     }
-
-//     return true;
-// }
-
-// WebSocketTxManager::Buffer*
-// WebSocketTxManager::popQueueLocked()
-// {
-//     if (_queueSize == 0) {
-//         return nullptr;
-//     }
-
-//     Buffer* buffer =
-//         _queue[_queueHead];
-
-//     _queue[_queueHead] = nullptr;
-
-//     _queueHead =
-//         (_queueHead + 1) %
-//         queueCapacity;
-
-//     --_queueSize;
-
-//     return buffer;
-// }
-
-// // -----------------------------------------------------------------------------
-// // Rollback d'un ajout dans la file
-// // -----------------------------------------------------------------------------
-
-// bool WebSocketTxManager::rollbackLastPushLocked(
-//     Buffer* expected
-// )
-// {
-//     if (
-//         _queueSize == 0 ||
-//         expected == nullptr
-//     ) {
-//         return false;
-//     }
-
-//     const std::size_t lastIndex =
-//         (
-//             _queueTail +
-//             queueCapacity -
-//             1
-//         ) % queueCapacity;
-
-//     if (_queue[lastIndex] != expected) {
-//         ESP_LOGE(
-//             TAG,
-//             "Unable to rollback TX queue: "
-//             "unexpected buffer"
-//         );
-
-//         return false;
-//     }
-
-//     _queue[lastIndex] = nullptr;
-//     _queueTail = lastIndex;
-
-//     --_queueSize;
-
-//     return true;
-// }
-
-// // -----------------------------------------------------------------------------
-// // Ajout dans la file TX
-// // -----------------------------------------------------------------------------
-
-// esp_err_t WebSocketTxManager::enqueueBuffer(
-//     Buffer* buffer
-// )
-// {
-//     if (
-//         buffer == nullptr ||
-//         _mutex == nullptr ||
-//         _server == nullptr
-//     ) {
-//         return ESP_ERR_INVALID_STATE;
-//     }
-
-//     const LockGuard lock(_mutex);
-
-//     if (
-//         !lock.locked() ||
-//         !_initialized ||
-//         _shuttingDown
-//     ) {
-//         return ESP_ERR_INVALID_STATE;
-//     }
-
-//     if (!ownsBufferLocked(buffer)) {
-//         return ESP_ERR_INVALID_ARG;
-//     }
-
-//     if (
-//         buffer->state !=
-//         BufferState::Acquired
-//     ) {
-//         ESP_LOGE(
-//             TAG,
-//             "Buffer %u is not acquired",
-//             buffer->id
-//         );
-
-//         return ESP_ERR_INVALID_STATE;
-//     }
-
-//     if (!pushQueueLocked(buffer)) {
-//         ++_droppedFrames;
-
-//         ESP_LOGW(
-//             TAG,
-//             "WebSocket TX queue full: "
-//             "%zu/%zu",
-//             _queueSize,
-//             queueCapacity
-//         );
-
-//         return ESP_ERR_NO_MEM;
-//     }
-
-//     buffer->state =
-//         BufferState::Queued;
-
-//     buffer->stateChangedAtUs =
-//         nowUs();
-
-//     /*
-//      * Un worker existe déjà.
-//      * Il récupérera aussi ce nouveau message.
-//      */
-//     if (_workerScheduled) {
-//         return ESP_OK;
-//     }
-
-//     /*
-//      * On marque le worker actif avant l'appel.
-//      *
-//      * Le mutex reste verrouillé pendant httpd_queue_work().
-//      * Un éventuel callback attendra simplement la libération du mutex.
-//      */
-//     _workerScheduled = true;
-
-//     const esp_err_t result =
-//         httpd_queue_work(
-//             _server,
-//             httpWorkerCallback,
-//             this
-//         );
-
-//     if (result == ESP_OK) {
-//         return ESP_OK;
-//     }
-
-//     /*
-//      * La programmation du worker a échoué.
-//      * Le callback ne possède donc pas encore le buffer.
-//      */
-//     _workerScheduled = false;
-
-//     const bool rollbackSucceeded =
-//         rollbackLastPushLocked(buffer);
-
-//     if (!rollbackSucceeded) {
-//         /*
-//          * Ce cas ne devrait pas arriver puisque le mutex empêche
-//          * les modifications concurrentes de la file.
-//          */
-//         ESP_LOGE(
-//             TAG,
-//             "TX queue rollback failed "
-//             "for buffer %u",
-//             buffer->id
-//         );
-
-//         ++_failedFrames;
-
-//         return ESP_FAIL;
-//     }
-
-//     /*
-//      * La propriété revient à sendJson()/sendText()/sendBinary(),
-//      * qui appellera releaseBuffer().
-//      */
-//     buffer->state =
-//         BufferState::Acquired;
-
-//     buffer->stateChangedAtUs =
-//         nowUs();
-
-//     ++_failedFrames;
-
-//     ESP_LOGE(
-//         TAG,
-//         "httpd_queue_work failed: %s",
-//         esp_err_to_name(result)
-//     );
-
-//     return result;
-// }
-
-// // -----------------------------------------------------------------------------
-// // Callback HTTP
-// // -----------------------------------------------------------------------------
-
-// void WebSocketTxManager::httpWorkerCallback(
-//     void* argument
-// )
-// {
-//     auto* manager =
-//         static_cast<
-//             WebSocketTxManager*
-//         >(argument);
-
-//     if (manager == nullptr) {
-//         return;
-//     }
-
-//     manager->processQueue();
-// }
-
-// // -----------------------------------------------------------------------------
-// // Traitement de la file
-// // -----------------------------------------------------------------------------
-
-// void WebSocketTxManager::processQueue()
-// {
-//     while (true) {
-//         Buffer* buffer = nullptr;
-
-//         {
-//             const LockGuard lock(_mutex);
-
-//             if (!lock.locked()) {
-//                 return;
-//             }
-
-//             buffer = popQueueLocked();
-
-//             if (buffer == nullptr) {
-//                 /*
-//                  * Cette transition utilise le même mutex que
-//                  * enqueueBuffer().
-//                  *
-//                  * Un producteur qui arrive ensuite verra false
-//                  * et programmera un nouveau worker.
-//                  */
-//                 _workerScheduled = false;
-//                 return;
-//             }
-
-//             buffer->state =
-//                 BufferState::Sending;
-
-//             buffer->stateChangedAtUs =
-//                 nowUs();
-//         }
-
-//         /*
-//          * L'envoi est effectué sans verrouiller _mutex.
-//          * Les autres producteurs peuvent donc continuer à ajouter
-//          * des messages dans la file.
-//          */
-//         sendBuffer(buffer);
-//     }
-// }
-
-// // -----------------------------------------------------------------------------
-// // Envoi effectif d'un buffer
-// // -----------------------------------------------------------------------------
-
-// void WebSocketTxManager::sendBuffer(
-//     Buffer* buffer
-// )
-// {
-//     if (buffer == nullptr) {
-//         return;
-//     }
-
-//     httpd_ws_frame_t frame{};
-
-//     frame.type =
-//         buffer->frameType;
-
-//     frame.payload =
-//         buffer->data.data();
-
-//     frame.len =
-//         buffer->size;
-
-//     const int fd = buffer->fd;
-
-//     const esp_err_t result =
-//         httpd_ws_send_frame_async(
-//             _server,
-//             fd,
-//             &frame
-//         );
-
-//     {
-//         const LockGuard lock(_mutex);
-
-//         if (!lock.locked()) {
-//             /*
-//              * Dans la pratique, portMAX_DELAY implique que cet échec
-//              * ne devrait pas se produire avec un mutex valide.
-//              */
-//             return;
-//         }
-
-//         if (result == ESP_OK) {
-//             ++_sentFrames;
-//         } else {
-//             ++_failedFrames;
-
-//             ESP_LOGW(
-//                 TAG,
-//                 "WebSocket send failed: "
-//                 "buffer=%u, fd=%d, error=%s",
-//                 buffer->id,
-//                 fd,
-//                 esp_err_to_name(result)
-//             );
-//         }
-
-//         /*
-//          * Le buffer est toujours libéré, même si le client
-//          * WebSocket est déconnecté ou si l'envoi échoue.
-//          */
-//         releaseBufferLocked(buffer);
-//     }
-// }
-
-// // -----------------------------------------------------------------------------
-// // Nettoyage des buffers inutilisés
-// // -----------------------------------------------------------------------------
-
-// std::size_t WebSocketTxManager::cleanup()
-// {
-//     if (_mutex == nullptr) {
-//         return 0;
-//     }
-
-//     const std::uint64_t currentTime =
-//         nowUs();
-
-//     const LockGuard lock(_mutex);
-
-//     if (
-//         !lock.locked() ||
-//         _buffers.size() <= minBuffers
-//     ) {
-//         return 0;
-//     }
-
-//     std::size_t removed = 0;
-
-//     auto iterator =
-//         _buffers.begin();
-
-//     while (
-//         iterator != _buffers.end() &&
-//         _buffers.size() > minBuffers
-//     ) {
-//         const Buffer& buffer =
-//             **iterator;
-
-//         /*
-//          * Seuls les buffers Available peuvent être détruits.
-//          */
-//         if (
-//             buffer.state !=
-//             BufferState::Available
-//         ) {
-//             ++iterator;
-//             continue;
-//         }
-
-//         const std::uint64_t idleDuration =
-//             currentTime -
-//             buffer.stateChangedAtUs;
-
-//         if (
-//             idleDuration <
-//             idleTimeoutUs
-//         ) {
-//             ++iterator;
-//             continue;
-//         }
-
-//         ESP_LOGI(
-//             TAG,
-//             "Removing idle TX buffer %u",
-//             buffer.id
-//         );
-
-//         iterator =
-//             _buffers.erase(iterator);
-
-//         ++removed;
-//     }
-
-//     if (removed != 0) {
-//         ESP_LOGI(
-//             TAG,
-//             "Cleanup removed %zu buffer(s), "
-//             "remaining=%zu",
-//             removed,
-//             _buffers.size()
-//         );
-//     }
-
-//     return removed;
-// }
-
-// // -----------------------------------------------------------------------------
-// // Statistiques
-// // -----------------------------------------------------------------------------
-
-// WebSocketTxManager::Statistics
-// WebSocketTxManager::statistics() const
-// {
-//     Statistics result{};
-
-//     if (_mutex == nullptr) {
-//         return result;
-//     }
-
-//     const LockGuard lock(_mutex);
-
-//     if (!lock.locked()) {
-//         return result;
-//     }
-
-//     result.allocated =
-//         _buffers.size();
-
-//     result.queueSize =
-//         _queueSize;
-
-//     result.maxQueueDepth =
-//         _maxQueueDepth;
-
-//     result.workerScheduled =
-//         _workerScheduled;
-
-//     result.sentFrames =
-//         _sentFrames;
-
-//     result.droppedFrames =
-//         _droppedFrames;
-
-//     result.failedFrames =
-//         _failedFrames;
-
-//     for (const auto& buffer : _buffers) {
-//         switch (buffer->state) {
-//             case BufferState::Available:
-//                 ++result.available;
-//                 break;
-
-//             case BufferState::Acquired:
-//                 ++result.acquired;
-//                 break;
-
-//             case BufferState::Queued:
-//                 ++result.queued;
-//                 break;
-
-//             case BufferState::Sending:
-//                 ++result.sending;
-//                 break;
-//         }
-//     }
-
-//     return result;
-// }
-
-// // -----------------------------------------------------------------------------
-// // Temps
-// // -----------------------------------------------------------------------------
-
-// std::uint64_t WebSocketTxManager::nowUs()
-// {
-//     return static_cast<std::uint64_t>(
-//         esp_timer_get_time()
-//     );
-// }
+// -----------------------------------------------------------------------------
+// Release a buffer
+// -----------------------------------------------------------------------------
+void webSocketTx::releaseBuffer(buffer* buffer) {
+
+    if (buffer == nullptr || _mutex == nullptr) return;
+
+    const LockGuard lock(_mutex);
+
+    if (!lock.locked()) return;
+
+    releaseBufferLocked(buffer);
+
+}
+
+// -----------------------------------------------------------------------------
+// release a buffer must be used with LockGuard
+// -----------------------------------------------------------------------------
+void webSocketTx::releaseBufferLocked(buffer* buf) {
+
+    if (buf == nullptr) return;
+
+    const bool findBuff = std::any_of(_buffers.begin(), _buffers.end(),
+            [buf](const auto& candidate) { return candidate.get() == buf; }
+            );
+
+    if (!findBuff) {
+        LOG_SYSTEM(Log::MEMORY, "Attempt to release an unknown buffer");
+        return;
+    }
+
+    if (buf->state == bufferState::Available) {
+        LOG_SYSTEM(Log::MEMORY, "Double release detected buffer %u", buf->id);
+        return;
+    }
+
+    buf->size = 0;
+    buf->fd = -1;
+    buf->frameType = HTTPD_WS_TYPE_TEXT;
+    buf->state = bufferState::Available;
+
+    buf->stateChangedAtUs = util::time::micros();
+
+}
+
+// -----------------------------------------------------------------------------
+// Manage queuing system
+// -----------------------------------------------------------------------------
+
+bool webSocketTx::pushQueueLocked(buffer* buf) {
+    
+    if (buf == nullptr || _queue.empty() || _queueSize >= _queue.size()) return false;
+
+    _queue[_queueTail] = buf;
+    _queueTail = (_queueTail + 1) % _queue.size();
+    ++_queueSize;
+
+    return true;
+
+}
+
+webSocketTx::buffer* webSocketTx::popQueueLocked() {
+    
+    if (_queueSize == 0) return nullptr;
+
+    buffer* buf = _queue[_queueHead];
+
+    _queue[_queueHead] = nullptr;
+    _queueHead = (_queueHead + 1) % _queue.size();
+    --_queueSize;
+
+    return buf;
+
+}
+
+// -----------------------------------------------------------------------------
+// Release all queued buffers without sending them (must be used with LockGuard)
+// -----------------------------------------------------------------------------
+
+void webSocketTx::drainQueueLocked() {
+
+    while (buffer* buf = popQueueLocked()) {
+        releaseBufferLocked(buf);
+    }
+
+}
+
+// -----------------------------------------------------------------------------
+// Ajout dans la file TX
+// -----------------------------------------------------------------------------
+esp_err_t webSocketTx::enqueueBuffer(buffer* buf) {
+
+    if (buf == nullptr || _mutex == nullptr || _server == nullptr) return ESP_ERR_INVALID_STATE;
+  
+    const LockGuard lock(_mutex);
+
+    if (!lock.locked() || !_initialized || _shuttingDown)  return ESP_ERR_INVALID_STATE;
+
+    const bool findBuff = std::any_of(_buffers.begin(), _buffers.end(),
+        [buf](const auto& candidate) { return candidate.get() == buf; }
+        );
+        
+    if (!findBuff) return ESP_ERR_INVALID_ARG;
+
+    if (buf->state != bufferState::Acquired) {
+        LOG_SYSTEM(Log::MEMORY, "Buffer %u is not acquired", buf->id);
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    // Check the capacity BEFORE any side effect: the push below can then no longer fail
+    // and there is nothing to roll back if httpd_queue_work fails.
+    if (_queue.empty() || _queueSize >= _queue.size()) {
+        ++_droppedFrames;
+        LOG_SYSTEM(Log::MEMORY, "WebSocket TX queue full: %zu/%zu", _queueSize, _queue.size());
+        return ESP_ERR_NO_MEM;
+    }
+
+    // No worker yet: schedule it first. We hold the mutex, so the callback blocks until
+    // this function returns, and finds the buffer already in the queue.
+    if (!_workerScheduled) {
+
+        // The worker owns a reference on the control block, it can outlive this object
+        auto* context = new (std::nothrow) std::shared_ptr<control>(_ctl);
+
+        if (context == nullptr) {
+            ++_failedFrames;
+            LOG_SYSTEM(Log::MEMORY, "Unable to allocate TX worker context");
+            return ESP_ERR_NO_MEM;
+        }
+
+        const esp_err_t result = httpd_queue_work(_server, httpWorkerCallback, context);
+
+        if (result != ESP_OK) {
+            delete context;
+            ++_failedFrames;
+            LOG_SYSTEM(Log::MEMORY, "httpd_queue_work failed: %s", esp_err_to_name(result));
+            return result;   // buffer still Acquired, queue untouched
+        }
+
+        _workerScheduled = true;
+        _workerScheduledAtUs = util::time::micros();
+
+    }
+
+    if (!pushQueueLocked(buf)) {
+        // Unreachable (capacity checked above). If it ever happens the worker, if any,
+        // simply finds an empty queue and clears _workerScheduled itself.
+        ++_failedFrames;
+        LOG_SYSTEM(Log::MEMORY, "TX queue push failed for buffer %u", buf->id);
+        return ESP_FAIL;
+    }
+
+    buf->state = bufferState::Queued;
+    buf->stateChangedAtUs = util::time::micros();
+
+    return ESP_OK;
+
+}
+
+// -----------------------------------------------------------------------------
+// Callback HTTP used by httpd_queue_work
+// -----------------------------------------------------------------------------
+void webSocketTx::httpWorkerCallback(void* argument) {
+    
+    // Takes ownership of the context allocated in enqueueBuffer
+    std::unique_ptr<std::shared_ptr<control>> context(static_cast<std::shared_ptr<control>*>(argument));
+
+    if (!context || !*context) return;
+
+    const std::shared_ptr<control>& ctl = *context;
+
+    webSocketTx* manager = nullptr;
+
+    {
+        const LockGuard lock(ctl->mutex);
+
+        // Manager destroyed since the work was queued: leave without touching it
+        if (!lock.locked() || ctl->owner == nullptr) return;
+
+        manager = ctl->owner;
+        ctl->running = true;   // the destructor now waits for us
+    }
+
+    manager->processQueue();
+
+    // Last access to the manager: after this the destructor may proceed
+    {
+        const LockGuard lock(ctl->mutex);
+        if (lock.locked()) ctl->running = false;
+    }
+
+}
+
+// -----------------------------------------------------------------------------
+// Process the buffer in queue
+// -----------------------------------------------------------------------------
+void webSocketTx::processQueue() {
+
+    while (true) {
+
+        buffer* buf = nullptr;
+
+        {
+
+            const LockGuard lock(_mutex);
+
+            // Only possible with an invalid mutex: nothing else can be done
+            if (!lock.locked()) { _workerScheduled = false; return; }
+
+            buf = popQueueLocked();
+
+            //Nothing to send: the flag is reset under the same lock as the pop,
+            //so an enqueue can never see a stale "scheduled" state
+            if (buf == nullptr) { _workerScheduled = false; return; }
+
+            //Shutting down: drop the frame, keep draining until the queue is empty
+            if (_shuttingDown) {
+                releaseBufferLocked(buf);
+                continue;
+            }
+
+            buf->state = bufferState::Sending;
+            buf->stateChangedAtUs = util::time::micros();
+
+        }
+
+        // Send without lock _mutex, other sendXXX function need to continue to work normally (adding new one to buffer)
+        sendBuffer(buf);
+
+    }
+
+}
+
+// -----------------------------------------------------------------------------
+// Send a buffer
+// -----------------------------------------------------------------------------
+void webSocketTx::sendBuffer(buffer* buf) {
+
+    if (buf == nullptr) return;
+
+    httpd_ws_frame_t frame{};
+
+    frame.type = buf->frameType;
+    frame.payload = buf->data.data();
+    frame.len = buf->size;
+    
+    const int fd = buf->fd;
+
+    const esp_err_t result = httpd_ws_send_frame_async(_server, fd, &frame);
+
+    {
+
+        const LockGuard lock(_mutex);
+
+        if (!lock.locked()) return;
+
+        if (result == ESP_OK) { 
+            ++_sentFrames; 
+        } 
+        else {
+            ++_failedFrames;
+            LOG_SYSTEM(Log::MEMORY, "WebSocket send failed: buffer=%u, fd=%d, error=%s", buf->id, fd, esp_err_to_name(result));
+        }
+
+        /* always release buffer even if websocket is closed or something wrong happens */
+        releaseBufferLocked(buf);
+
+    }
+
+}
+
+// -----------------------------------------------------------------------------
+// Clean all buffers unused (if a buffer is not on the correct status and always allocated for any reason)
+// -----------------------------------------------------------------------------
+std::size_t webSocketTx::cleanup() {
+
+    if (_mutex == nullptr) return 0;
+
+    const std::uint64_t currentTimeUs = util::time::micros();
+
+    const LockGuard lock(_mutex);
+
+    if (!lock.locked()) return 0;
+
+    // Watchdog: a worker scheduled long ago that never started (httpd stopped, callback lost...)
+    // would block the TX forever. Drop what is queued and allow a new schedule.
+    if (_workerScheduled && !_ctl->running && (currentTimeUs - _workerScheduledAtUs) > workerTimeoutUs) {
+        LOG_SYSTEM(Log::MEMORY, "TX worker lost, resetting: queued=%zu", _queueSize);
+        _failedFrames += static_cast<std::uint32_t>(_queueSize);
+        drainQueueLocked();
+        _workerScheduled = false;
+    }
+
+    if (_buffers.size() <= 1) return 0;
+
+    std::size_t removed = 0;
+    auto iterator = _buffers.begin();
+
+    while (iterator != _buffers.end() && _buffers.size() > 1) {
+
+        const buffer& buf = **iterator;
+
+        //remove only buffer with state not available and with timeout
+        if (buf.state != bufferState::Available) { ++iterator; continue; }
+        if ((currentTimeUs - buf.stateChangedAtUs) < idleTimeoutUs) { ++iterator; continue; }
+
+        LOG_SYSTEM(Log::MEMORY, "Removing idle TX buffer %u", buf.id);
+
+        iterator = _buffers.erase(iterator);
+
+        ++removed;
+        
+    }
+
+    if (removed != 0) {
+        LOG_SYSTEM(Log::MEMORY, "leanup removed %zu buffer(s), remaining=%zu", removed, _buffers.size());
+    }
+
+    return removed;
+
+}
+
+// -----------------------------------------------------------------------------
+// -----------------------------------------------------------------------------
+// Sending methods
+// -----------------------------------------------------------------------------    
+// -----------------------------------------------------------------------------
+
+// -----------------------------------------------------------------------------
+// Base method for sending
+// -----------------------------------------------------------------------------
+esp_err_t webSocketTx::send(int fd, httpd_ws_type_t frameType, const std::uint8_t* data, std::size_t size, const char* prefix) {
+
+    if (fd < 0 || data == nullptr || size == 0) return ESP_ERR_INVALID_ARG;
+
+    const std::size_t prefixSize = prefix != nullptr ? std::strlen(prefix) : 0;
+
+    if (prefixSize > _bufferSize || size > _bufferSize - prefixSize) {
+        LOG_SYSTEM(Log::MEMORY, "WebSocket payload too large: %zu + %zu > %zu", size, prefixSize, _bufferSize);
+        return ESP_ERR_INVALID_SIZE;
+    }
+
+    const std::size_t totalSize = size + prefixSize;
+
+    buffer* nBuffer = acquireBuffer();
+
+    if (nBuffer == nullptr) return ESP_ERR_NO_MEM;
+
+    if (prefixSize > 0) std::memcpy(nBuffer->data.data(), prefix, prefixSize);
+    std::memcpy(nBuffer->data.data() + prefixSize, data, size);
+
+    nBuffer->fd = fd;
+    nBuffer->frameType = frameType;
+    nBuffer->size = totalSize;
+
+    const esp_err_t result = enqueueBuffer(nBuffer);
+
+    if (result != ESP_OK) {
+        releaseBuffer(nBuffer);
+        return result;
+    }
+
+    return ESP_OK;
+    
+}
+
+// -----------------------------------------------------------------------------
+// Send JSON data
+// -----------------------------------------------------------------------------
+
+esp_err_t webSocketTx::sendJson(int fd, const JsonDocument& document, const char* prefix) {
+
+    if (fd < 0) return ESP_ERR_INVALID_ARG;
+
+    const std::size_t requiredSize = measureJson(document);
+    const std::size_t prefixSize = prefix != nullptr ? std::strlen(prefix) : 0;
+
+    if (requiredSize == 0) return ESP_FAIL;
+    
+    if (prefixSize > _bufferSize || requiredSize > _bufferSize - prefixSize) {
+        LOG_SYSTEM(Log::MEMORY, "WebSocket JSON payload too large: %zu + %zu > %zu", requiredSize, prefixSize, _bufferSize);
+        return ESP_ERR_INVALID_SIZE;
+    }
+
+    std::string json;
+    json.reserve(requiredSize);
+    const std::size_t written = serializeJson(document, json);
+
+    if (written != requiredSize) {
+        LOG_SYSTEM(Log::MEMORY, "WebSocket JSON error during string conversion");
+        return ESP_FAIL;
+    }
+
+    return send(fd, HTTPD_WS_TYPE_TEXT, reinterpret_cast<const std::uint8_t*>(json.c_str()), json.length(), prefix);
+
+}
+
+// -----------------------------------------------------------------------------
+// Send Text
+// -----------------------------------------------------------------------------
+
+esp_err_t webSocketTx::sendText(int fd, const char* data, std::size_t size, const char* prefix) {
+    return send(fd, HTTPD_WS_TYPE_TEXT, reinterpret_cast<const std::uint8_t*>(data), size, prefix);
+}
+
+// -----------------------------------------------------------------------------
+// Send Binary
+// -----------------------------------------------------------------------------
+
+esp_err_t webSocketTx::sendBinary(int fd, const std::uint8_t* data, std::size_t size) {
+    return send(fd, HTTPD_WS_TYPE_BINARY, data, size, nullptr);
+}
 
 }

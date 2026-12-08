@@ -2,7 +2,7 @@
 
 #include <pmgLog.hpp>
 #include <pmgWebSocketRx.hpp>
-// #include <pmgWebSocketTx.hpp>
+#include <pmgWebSocketTx.hpp>
 
 #include <functional>
 #include <string>
@@ -36,7 +36,7 @@ class webSocket {
 
             httpd_handle_t _server = nullptr;
             webSocketRx _rx;
-            // webSocketTx _tx;
+            webSocketTx _tx;
 
             int _socketfd = -1;
             webSocketState _state = webSocketState::CLOSED;
@@ -56,10 +56,9 @@ class webSocket {
             webSocketState getReadyState() const;
 
             webSocketRx& rx();
+            webSocketTx& tx();
 
             esp_err_t read(httpd_req_t *req, bool dispatch = true);
-            esp_err_t send(const uint8_t* data, size_t length);
-            esp_err_t send(const webSocketMessageStringType msgType, const std::string& message);
             esp_err_t ping();
 
             esp_err_t close(uint16_t code = 1000, const std::string& reason = "");

@@ -1,5 +1,4 @@
 #include <pmgWebSocket.hpp>
-// #include <algorithm>
 #include <string>
 #include <cstdint>
 #include <map>
@@ -7,7 +6,8 @@
 namespace pmg::core {
 
     webSocket::webSocket(httpd_handle_t server, int socketfd) : 
-        _server(server), _socketfd(socketfd), _state(webSocketState::OPEN) { 
+        _server(server), _socketfd(socketfd), _state(webSocketState::OPEN) {
+            _tx.initialize();
     }
 
     int32_t webSocket::getSocketFd() const { return _socketfd; }
@@ -17,161 +17,13 @@ namespace pmg::core {
     webSocketState webSocket::getReadyState() const { return _state; }
 
     webSocketRx& webSocket::rx() { return _rx; }
+    webSocketTx& webSocket::tx() { return _tx; }
 
     esp_err_t webSocket::read(httpd_req_t *req, bool dispatch) {
 
         esp_err_t err = _rx.readData(req);
         if (dispatch) dispatchMessage();
         return err;
-
-    }
-
-    /*** 
-     * WORKS ONLY IF SERVER & WEBSOCKET ARE IN THE SAME THREAD OTHERWISE NEED TO IMPLEMENT CALLBACK
-     * WITH payload destruction
-     * *****/
-
-    /**
-     * 
-     *
-
-    struct AsyncWsWork {
-        httpd_handle_t server;
-        int fd;
-        std::string payload;
-    };
-
-    // Exécuté automatiquement dans le contexte de la tâche du serveur HTTP
-    static void ws_send_worker(void *arg) {
-        auto *work = static_cast<AsyncWsWork *>(arg);
-
-        httpd_ws_frame_t frame = {};
-        frame.type = HTTPD_WS_TYPE_TEXT;
-        frame.payload = reinterpret_cast<uint8_t *>(work->payload.data());
-        frame.len = work->payload.size();
-
-        // L'envoi synchrone est sûr ici car on est dans la tâche httpd
-        httpd_ws_send_frame(work->server, work->fd, &frame);
-
-        delete work; // Libération de la mémoire une fois la trame envoyée
-    }
-
-    esp_err_t webSocket::send(const webSocketMessageStringType msgType, std::string_view message) {
-        if (_state != webSocketState::OPEN || _server == nullptr || _socketfd < 0) {
-            return ESP_ERR_INVALID_STATE;
-        }
-
-        // Allocation du contexte qui survivra jusqu'à la fin de l'envoi
-        auto *work = new (std::nothrow) AsyncWsWork{_server, _socketfd, {}};
-        if (!work) {
-            return ESP_ERR_NO_MEM;
-        }
-
-        work->payload.reserve(message.size() + 2);
-        work->payload += static_cast<char>(msgType);
-        work->payload += '|';
-        work->payload += message;
-
-        // Mise en file d'attente pour exécution par la tâche serveur
-        esp_err_t err = httpd_queue_work(_server, ws_send_worker, work);
-        if (err != ESP_OK) {
-            delete work; // Évite une fuite mémoire si la file est pleine ou le serveur arrêté
-        }
-
-        return err;
-    }
-
-    * 
-    */
-
-    /**
-     * 
-     
-    struct AsyncBinaryWork {
-        httpd_handle_t server;
-        int fd;
-        std::vector<uint8_t> payload; // Alloué dynamiquement à la taille exacte
-    };
-
-    static void ws_send_binary_worker(void *arg) {
-        auto *work = static_cast<AsyncBinaryWork *>(arg);
-
-        httpd_ws_frame_t frame = {};
-        frame.type = HTTPD_WS_TYPE_BINARY; // Trame binaire
-        frame.payload = work->payload.data();
-        frame.len = work->payload.size();
-
-        httpd_ws_send_frame(work->server, work->fd, &frame);
-        delete work;
-    }
-
-    esp_err_t webSocket::sendSensorData(const SensorData& data) {
-        if (_state != webSocketState::OPEN || _server == nullptr || _socketfd < 0) {
-            return ESP_ERR_INVALID_STATE;
-        }
-
-        // 1. Pré-calcul de la taille exacte (ex: 1 octet type + 4 octets float + ...)
-        const size_t totalSize = 1 + sizeof(data.temperature) + sizeof(data.humidity);
-
-        // 2. Allocation exacte sur le tas
-        auto *work = new (std::nothrow) AsyncBinaryWork{_server, _socketfd, std::vector<uint8_t>(totalSize)};
-        if (!work) {
-            return ESP_ERR_NO_MEM;
-        }
-
-        // 3. Écriture directe dans le buffer du worker via BinaryWriter (sans copie)
-        BinaryWriter writer(work->payload.data(), work->payload.size());
-        writer.writeUint8(static_cast<uint8_t>(webSocketMessageBinaryType::SENSOR));
-        writer.writeFloat(data.temperature);
-        writer.writeFloat(data.humidity);
-
-        // 4. Envoi asynchrone
-        esp_err_t err = httpd_queue_work(_server, ws_send_binary_worker, work);
-        if (err != ESP_OK) {
-            delete work;
-        }
-
-        return err;
-    }
-
-    
-    */
-
-    esp_err_t webSocket::send(const uint8_t* data, size_t length) {
-
-        // if (_socketfd < 0 || _server == nullptr) return ESP_FAIL;
-
-        // httpd_ws_frame_t frame = {};
-        // frame.type = HTTPD_WS_TYPE_BINARY;
-        // frame.payload = const_cast<uint8_t*>(data);
-        // frame.len = length;
-
-        // return httpd_ws_send_frame_async(_server, _socketfd, &frame);
-        return ESP_OK;
-
-    }
-
-    esp_err_t webSocket::send(const webSocketMessageStringType msgType, const std::string& message) {
-
-        // if (_state != webSocketState::OPEN || _server == nullptr || _socketfd < 0) return ESP_ERR_INVALID_STATE;
-
-        // std::string payload;
-        // payload.reserve(message.length() + 2);
-
-        // payload += static_cast<char>(msgType);
-        // payload += '|';
-        // payload += message;
-
-        // httpd_ws_frame_t frame = {};
-        // frame.type = HTTPD_WS_TYPE_TEXT;
-        // frame.payload = reinterpret_cast<uint8_t *>(
-        //     const_cast<char *>(payload.c_str())
-        // );
-        // frame.len = payload.length();
-
-        // return httpd_ws_send_frame_async(_server, _socketfd, &frame);
-
-        return ESP_OK;
 
     }
 
