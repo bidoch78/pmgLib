@@ -139,8 +139,8 @@ namespace pmg::core {
 
             bool isInitialized() const;
 
-            esp_err_t sendJson(int fd, const JsonDocument& document, const char* prefix = nullptr);
-            esp_err_t sendText(int fd, const char* data, std::size_t size, const char* prefix = nullptr);
+            esp_err_t sendJson(int fd, const JsonDocument& document, const char* prefix = "J:");
+            esp_err_t sendText(int fd, const char* data, std::size_t size, const char* prefix = "S:");
             esp_err_t sendBinary(int fd, const std::uint8_t* data, std::size_t size);
 
             /* dstroy all unused buffers (based on idletimeout) */
