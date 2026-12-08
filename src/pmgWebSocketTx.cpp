@@ -10,7 +10,7 @@
 
 namespace pmg::core {
 
-webSocketTx::webSocketTx() {
+webSocketTx::webSocketTx(httpd_handle_t server) {
 
     _ctl.reset(new (std::nothrow) control);
 
@@ -29,6 +29,13 @@ webSocketTx::webSocketTx() {
 
     _ctl->owner = this;
     _mutex = _ctl->mutex;
+
+    if (server == nullptr) {
+        LOG_SYSTEM(Log::MEMORY, "Invalid HTTP server handle");
+        return;
+    }
+
+    _server = server;
 
 }
 
@@ -122,17 +129,6 @@ void webSocketTx::initialize(std::size_t bufferSize, std::size_t maxBuffers) {
         _initialized = true;
 
     }
-
-}
-
-void webSocketTx::attach(httpd_handle_t server) {
-
-    if (server == nullptr) {
-        LOG_SYSTEM(Log::MEMORY, "Invalid HTTP server handle");
-        return;
-    }
-
-    _server = server;
 
 }
 

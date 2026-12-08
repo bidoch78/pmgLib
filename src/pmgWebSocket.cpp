@@ -6,7 +6,7 @@
 namespace pmg::core {
 
     webSocket::webSocket(httpd_handle_t server, int socketfd) : 
-        _server(server), _socketfd(socketfd), _state(webSocketState::OPEN) {
+        _server(server), _socketfd(socketfd), _state(webSocketState::OPEN), _tx(server) {
             _tx.initialize();
     }
 

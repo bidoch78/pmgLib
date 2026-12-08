@@ -125,11 +125,10 @@ namespace pmg::core {
             /* a worker scheduled for longer than this without running is considered lost (see cleanup) */
             static constexpr std::uint64_t workerTimeoutUs = 4ULL * 1000ULL * 1000ULL; // 4 seconds
 
-            webSocketTx();
+            webSocketTx(httpd_handle_t server);
             ~webSocketTx();
             
             void initialize(std::size_t bufferSize = defaultBufferSize, std::size_t maxBuffers = defaultMaxBuffers);
-            void attach(httpd_handle_t server);
 
             //Remove assignment operator & copy constructor
             webSocketTx(const webSocketTx&) = delete;
