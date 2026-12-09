@@ -25,8 +25,7 @@ namespace pmg::core {
 
             #if LOG_APPLICATION_ENABLED
                 static inline constexpr const char* STDOUTPUT      = "STDOUT";
-                static inline constexpr const char* CONSTRnDESTR   = "CONSTRNDESTR";
-                static inline constexpr const char* SENSORVALUES          = "SENSORVALUES";
+                static inline constexpr const char* SENSORVALUES   = "SENSORVALUES";
             #endif
 
             #if LOG_SYSTEM_ENABLED
@@ -34,6 +33,7 @@ namespace pmg::core {
                 static inline constexpr const char* MEMORY    = "memory";
                 static inline constexpr const char* STORAGE   = "storage";
                 static inline constexpr const char* CONFIG    = "config";
+                static inline constexpr const char* CONSTRnDESTR   = "CONSTRNDESTR";
             #endif
 
             #if LOG_NETWORK_ENABLED

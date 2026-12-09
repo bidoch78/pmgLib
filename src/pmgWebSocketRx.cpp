@@ -4,7 +4,7 @@
 namespace pmg::core {
    
     webSocketRx::~webSocketRx() {
-        LOG_NETWORK(Log::CONSTRnDESTR, "Destructor(webSocketRx)");
+       LOG_SYSTEM(Log::CONSTRnDESTR, "Destructor(webSocketRx)");
     }
 
     webSocketRx::dType webSocketRx::getType() const {
