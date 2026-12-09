@@ -37,9 +37,11 @@ namespace pmg::core {
             #endif
 
             #if LOG_NETWORK_ENABLED
-                static inline constexpr const char* WIFI         = "wifi";
-                static inline constexpr const char* HTTP         = "http";
-                static inline constexpr const char* WEBSOCKET    = "websocket";
+                static inline constexpr const char* WIFI            = "wifi";
+                static inline constexpr const char* HTTP            = "http";
+                static inline constexpr const char* WEBSOCKET       = "websocket";
+                static inline constexpr const char* WEBSOCKET_PING  = "websocket_ping";
+                static inline constexpr const char* WEBSOCKET_MSG   = "websocket_msg";
             #endif
 
             enum class category: uint8_t {

@@ -1,13 +1,13 @@
 #include <pmgWebSocket.hpp>
+#include <pmgUtils.hpp>
 #include <string>
 #include <cstdint>
 #include <map>
 
 namespace pmg::core {
 
-    webSocket::webSocket(httpd_handle_t server, int socketfd) : 
-        _server(server), _socketfd(socketfd), _state(webSocketState::OPEN), _tx(server) {
-            _tx.initialize();
+    webSocket::webSocket(httpd_handle_t server, int socketfd) : _server(server), _tx(server), _socketfd(socketfd), _state(webSocketState::OPEN) {
+        _tx.initialize();
     }
 
     int32_t webSocket::getSocketFd() const { return _socketfd; }
@@ -28,8 +28,8 @@ namespace pmg::core {
     }
 
     esp_err_t webSocket::ping() {
-        return ESP_OK;
-        // return send(webSocketMessageStringType::PINGPONG, "PING");
+        LOG_NETWORK(Log::WEBSOCKET_PING, "ping, socket: %d", _socketfd);
+        return _tx.sendText(_socketfd, "ping", 4);
     }
 
     esp_err_t webSocket::close(uint16_t code, const std::string& reason) {
@@ -116,11 +116,48 @@ namespace pmg::core {
     // /* what happen when a delete is called during dispatch??? */
 
     void webSocket::dispatchMessage() {
+
+        //First check if it's ping or pong messages
+        bool isPong = true;
+        
+        if (_rx.getType() == webSocketRx::dType::Text) {
+
+            std::string txt = _rx.getText();
+            txt = util::string::toLower(txt);
+            
+            if (txt == "ping") {
+                _tx.sendText(_socketfd, "pong", 4);
+                return;
+            }
+
+        }
+        else if (_rx.getType() == webSocketRx::dType::Json) {
+
+            const JsonDocument& doc = _rx.getJson();
+
+            std::string type = doc["type"] | "";
+            util::string::toLower(type);
+
+            if (type == "ping") {
+                std::string json = R"({"type":"pong"})";
+                _tx.sendText(_socketfd, json.c_str(), json.length(), "J:");
+            }
+
+        }
+
+        if (isPong) {
+            dispatchPong();
+            return;
+        }
+
+        /////////////////////////////////
+
         auto it = _messageCallbacks.begin();
         while (it != _messageCallbacks.end()) {
             auto current = it++;
             current->second(_socketfd);
         }
+
     }
 
     void webSocket::dispatchPong() {
