@@ -50,6 +50,7 @@ class webSocket {
         public:
 
             webSocket(httpd_handle_t server, int socketfd);
+            ~webSocket();
             
             int32_t getSocketFd() const;
             bool isConnected() const;

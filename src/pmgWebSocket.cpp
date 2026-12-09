@@ -10,6 +10,10 @@ namespace pmg::core {
         _tx.initialize();
     }
 
+    webSocket::~webSocket() {
+        LOG_NETWORK(Log::CONSTRnDESTR, "Destructor(webSocket): %d", _socketfd);
+    }
+
     int32_t webSocket::getSocketFd() const { return _socketfd; }
 
     bool webSocket::isConnected() const { return _state == webSocketState::OPEN; }
@@ -28,7 +32,7 @@ namespace pmg::core {
     }
 
     esp_err_t webSocket::ping() {
-        LOG_NETWORK(Log::WEBSOCKET_PING, "ping, socket: %d", _socketfd);
+        LOG_NETWORK(Log::WEBSOCKET_PING, "send ping, socket: %d", _socketfd);
         return _tx.sendText(_socketfd, "ping", 4);
     }
 
@@ -126,7 +130,7 @@ namespace pmg::core {
             txt = util::string::toLower(txt);
             
             if (txt == "ping") {
-                LOG_NETWORK(Log::WEBSOCKET_PING, "send ping, socket: %d", _socketfd);
+                LOG_NETWORK(Log::WEBSOCKET_PING, "receive ping, socket: %d", _socketfd);
                 _tx.sendText(_socketfd, "pong", 4);
                 return;
             }
@@ -140,7 +144,7 @@ namespace pmg::core {
             util::string::toLower(type);
 
             if (type == "ping") {
-                LOG_NETWORK(Log::WEBSOCKET_PING, "send ping, socket: %d", _socketfd);
+                LOG_NETWORK(Log::WEBSOCKET_PING, "receive ping, socket: %d", _socketfd);
                 std::string json = R"({"type":"pong"})";
                 _tx.sendText(_socketfd, json.c_str(), json.length(), "J:");
             }
@@ -148,7 +152,7 @@ namespace pmg::core {
         }
 
         if (isPong) {
-            LOG_NETWORK(Log::WEBSOCKET_PING, "receive pong, socket: %d", _socketfd);
+            LOG_NETWORK(Log::WEBSOCKET_PING, "send pong, socket: %d", _socketfd);
             dispatchPong();
             return;
         }

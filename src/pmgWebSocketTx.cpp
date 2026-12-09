@@ -41,7 +41,7 @@ webSocketTx::webSocketTx(httpd_handle_t server) {
 
 webSocketTx::~webSocketTx() {
 
-    if (!_ctl) { return; }
+    if (!_ctl) { LOG_NETWORK(Log::CONSTRnDESTR, "Destructor(webSocketTx:!_ctrl)"); return; }
 
     // 1) Forbid new work and detach from workers that are queued but not started yet.
     //    They will see owner == nullptr and leave without touching this object.
@@ -95,6 +95,8 @@ webSocketTx::~webSocketTx() {
     // 3) No worker can reach this object anymore: members are destroyed normally.
     //    The mutex is released by the control block once the last pending callback is gone.
     _mutex = nullptr;
+
+    LOG_NETWORK(Log::CONSTRnDESTR, "Destructor(webSocketTx)"); 
 
 }
 

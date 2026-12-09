@@ -37,7 +37,7 @@ namespace pmg::core {
         public:
 
             webSocketRx() = default;
-            ~webSocketRx() = default;
+            ~webSocketRx();
 
             dType getType() const;
 

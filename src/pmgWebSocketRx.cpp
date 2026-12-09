@@ -1,7 +1,12 @@
 #include "pmgWebSocketRx.hpp"
+#include "pmgLog.hpp"
 
 namespace pmg::core {
    
+    webSocketRx::~webSocketRx() {
+        LOG_NETWORK(Log::CONSTRnDESTR, "Destructor(webSocketRx)");
+    }
+
     webSocketRx::dType webSocketRx::getType() const {
 
         if (std::holds_alternative<JsonDocument>(_data))
