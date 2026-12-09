@@ -11,7 +11,7 @@ namespace pmg::core {
     }
 
     webSocket::~webSocket() {
-        LOG_SYSTEM(Log::CONSTRnDESTR, "Destructor(webSocket): %d", _socketfd);
+        LOG_SYSTEM(Log::CONSTRnDESTR, "Destructor(webSocket)");
     }
 
     int32_t webSocket::getSocketFd() const { return _socketfd; }
