@@ -152,7 +152,7 @@ namespace pmg::core {
         }
 
         if (isPong) {
-            LOG_NETWORK(Log::WEBSOCKET_PING, "send pong, socket: %d", _socketfd);
+            LOG_NETWORK(Log::WEBSOCKET_PING, "receive pong, socket: %d", _socketfd);
             dispatchPong();
             return;
         }
