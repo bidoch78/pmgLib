@@ -122,8 +122,6 @@ namespace pmg::core {
     void webSocket::dispatchMessage() {
 
         //First check if it's ping or pong messages
-        bool isPong = true;
-        
         if (_rx.getType() == webSocketRx::dType::Text) {
 
             std::string txt = _rx.getText();
@@ -132,6 +130,11 @@ namespace pmg::core {
             if (txt == "ping") {
                 LOG_NETWORK(Log::WEBSOCKET_PING, "receive ping, socket: %d", _socketfd);
                 _tx.sendText(_socketfd, "pong", 4);
+                return;
+            }
+            else if (txt == "pong") {
+                LOG_NETWORK(Log::WEBSOCKET_PING, "receive pong, socket: %d", _socketfd);
+                dispatchPong();
                 return;
             }
 
@@ -147,14 +150,14 @@ namespace pmg::core {
                 LOG_NETWORK(Log::WEBSOCKET_PING, "receive ping, socket: %d", _socketfd);
                 std::string json = R"({"type":"pong"})";
                 _tx.sendText(_socketfd, json.c_str(), json.length(), "J:");
+                return;
+            }
+            else if (type == "pong") {
+                LOG_NETWORK(Log::WEBSOCKET_PING, "receive pong, socket: %d", _socketfd);
+                dispatchPong();
+                return;
             }
 
-        }
-
-        if (isPong) {
-            LOG_NETWORK(Log::WEBSOCKET_PING, "receive pong, socket: %d", _socketfd);
-            dispatchPong();
-            return;
         }
 
         /////////////////////////////////
