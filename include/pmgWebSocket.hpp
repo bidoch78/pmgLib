@@ -60,13 +60,18 @@ class webSocket {
             webSocketTx& tx();
 
             esp_err_t read(httpd_req_t *req, bool dispatch = true);
-            esp_err_t ping();
 
+            esp_err_t sendJson(const JsonDocument& document, const char* prefix = "J:");
+            esp_err_t sendText(const char* data, std::size_t size, const char* prefix = "S:");
+            esp_err_t sendBinary(const std::uint8_t* data, std::size_t size);
+
+            esp_err_t ping();
             esp_err_t close(uint16_t code = 1000, const std::string& reason = "");
 
             uint32_t onMessage(MessageCallback callback);
             uint32_t onClose(CloseCallback callback);
             uint32_t onPong(PongCallBack callback);
+
 
             void removeMessageListener(uint32_t id);
             void removeCloseListener(uint32_t id);

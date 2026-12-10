@@ -189,4 +189,19 @@ namespace pmg::core {
 
     }
 
+    esp_err_t webSocket::sendJson(const JsonDocument& document, const char* prefix) {
+        if (_socketfd > 0) return _tx.sendJson(_socketfd, document, prefix);
+        return ESP_FAIL;
+    }
+
+    esp_err_t webSocket::sendText(const char* data, std::size_t size, const char* prefix) {
+        if (_socketfd > 0) return _tx.sendText(_socketfd, data, size, prefix);
+        return ESP_FAIL;
+    }
+
+    esp_err_t webSocket::sendBinary(const std::uint8_t* data, std::size_t size) {
+        if (_socketfd > 0) return _tx.sendBinary(_socketfd, data, size);
+        return ESP_FAIL;
+    }
+
 }
