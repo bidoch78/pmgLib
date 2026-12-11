@@ -120,6 +120,21 @@ namespace pmg::core {
             static unitValue convertFloatToUnitValue(float value, const unitData& unit);
             static float roundValue(float value, uint32_t decimals);
 
+            template<typename Func> 
+            void forEach(Func&& func, const std::vector<unitId>& unitIds = {}) const {
+
+                if (unitIds.empty()) {
+                    for (const auto& [id, u] : _units) func(id, u);
+                }
+                else {
+                    for (const auto& id : unitIds) {
+                        auto it = _units.find(id);
+                        if (it != _units.end()) func(it->first, it->second);
+                    }
+                }
+
+            }
+
     };
 
 }
