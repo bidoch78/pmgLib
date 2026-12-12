@@ -21,7 +21,7 @@ namespace pmg::core {
     uint32_t sensor::getCountRead() const { return _dataCountRead; }
     void sensor::resetCountRead() { _dataCountRead = 0; }
     void sensor::setSampleRate(uint32_t sRate) { _srate = sRate; }
-    void sensor::read(uint32_t w) { _dataLastRead = w; _dataCountRead++; }
+    void sensor::read(uint32_t w) { _dataLastRead = w; }
 
     void sensor::setValue(const float volt, const unitValue& val) {
 
