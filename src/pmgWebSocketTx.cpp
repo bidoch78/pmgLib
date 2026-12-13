@@ -100,6 +100,8 @@ webSocketTx::~webSocketTx() {
 
 }
 
+std::size_t webSocketTx::getBufferSize() { return _bufferSize; }
+
 void webSocketTx::initialize(std::size_t bufferSize, std::size_t maxBuffers) {
 
     if (_initialized) return;

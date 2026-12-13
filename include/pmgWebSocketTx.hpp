@@ -148,6 +148,8 @@ namespace pmg::core {
             /* stop to get new queries (probably never use it but....) */
             void beginShutdown();
 
+            std::size_t getBufferSize();
+
     };
 
 }
