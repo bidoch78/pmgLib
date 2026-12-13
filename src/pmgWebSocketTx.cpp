@@ -541,7 +541,7 @@ std::size_t webSocketTx::cleanup() {
     }
 
     if (removed != 0) {
-        LOG_SYSTEM(Log::MEMORY, "leanup removed %zu buffer(s), remaining=%zu", removed, _buffers.size());
+        LOG_SYSTEM(Log::MEMORY, "Cleanup removed %zu buffer(s), remaining=%zu", removed, _buffers.size());
     }
 
     return removed;
